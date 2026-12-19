@@ -1,7 +1,7 @@
 import Foundation
 import IOKit
 
-/// Uso de toda la GPU. Crear y consultar en una misma cola serial.
+/// GPU utilization. Create and sample on the same serial queue.
 final class GPUSampler {
     private var accelerator: io_service_t = 0
 
@@ -12,7 +12,7 @@ final class GPUSampler {
     func read() -> Int? {
         if accelerator != 0 {
             if let value = utilization(of: accelerator) { return value }
-            // El servicio puede haber cambiado al volver del reposo.
+            // The accelerator may have changed after wake.
             IOObjectRelease(accelerator)
             accelerator = 0
         }

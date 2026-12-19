@@ -1,26 +1,27 @@
 import AppKit
-import Perfil
+import Profiles
 import Panel
 import SwiftUI
 
 extension Profile {
-    var label: String { rawValue.capitalized }
     var symbol: String {
         switch self {
-        case .diario: return "sun.max"
-        case .trabajo: return "briefcase"
-        case .ahorro: return "leaf"
-        case .fluido: return "wind"
-        case .juego: return "gamecontroller"
+        case .daily: return "sun.max"
+        case .work: return "briefcase"
+        case .eco: return "leaf"
+        case .smooth: return "wind"
+        case .gaming: return "gamecontroller"
+        case .custom: return "slider.horizontal.3"
         }
     }
     var hint: String {
         switch self {
-        case .diario: return "Escritorio de hasta 60 Hz"
-        case .trabajo: return "Más Hz a la misma escala"
-        case .ahorro: return "Menor resolución"
-        case .fluido: return "Mayor fluidez"
-        case .juego: return "Frecuencia alta para jugar"
+        case .daily: return "Keep the desktop at up to 60 Hz"
+        case .work: return "Prefer a faster refresh rate at the current scale"
+        case .eco: return "Use a smaller desktop at the same pixel density"
+        case .smooth: return "Prefer 75 Hz at the same desktop size"
+        case .gaming: return "Prefer 120 Hz for games"
+        case .custom: return "Apply your saved display settings"
         }
     }
 
@@ -51,17 +52,26 @@ final class Dashboard: NSObject, ObservableObject {
     private var catalog: ProfileCatalog?
     private let gpu = GPUSampler()
     private var internalMode: String?
+    private(set) var customProfiles: [CustomProfile] = []
+    private(set) var availableModes: [Mode] = []
+    var screenKey: String? { display.screenKey }
+    var savedHere: [CustomProfile] { customProfiles.filter { $0.screenKey == screenKey } }
+    var options: [Profile] { Profile.allCases + savedHere.map { .custom($0.id) } }
     var screens: [ExternalScreen] { display.screens }
     var activeScreen: ExternalScreen? { display.selected }
     var screenTitle: String {
         if let screen = activeScreen { return screen.name }
-        if !screens.isEmpty { return "Elegí una pantalla" }
-        return internalMode == nil ? "Pulso" : "Pantalla integrada"
+        if !screens.isEmpty { return "Choose display" }
+        return internalMode == nil ? "Pulso" : "Built-in display"
     }
 
     private func updateCatalog() {
+        availableModes = Array(Set(display.modes)).sorted {
+            ($0.width, $0.height, $0.scale, $0.hz) > ($1.width, $1.height, $1.scale, $1.hz)
+        }
         catalog = display.baseline.map {
-            ProfileCatalog(modes: display.modes, baseline: $0, knownPanel: display.selected?.supportsUSB == true)
+            return ProfileCatalog(modes: availableModes, baseline: $0, knownPanel: ProfileCatalog.hasDesktopPresets(availableModes),
+                                  custom: customProfiles, screenKey: display.screenKey)
         }
         internalMode = nil
         if !display.connected {
@@ -79,7 +89,7 @@ final class Dashboard: NSObject, ObservableObject {
         updateCatalog()
         reevaluate()
     }
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private let workspace = NSWorkspace.shared
     private var protection = GuardState()
     private var timer: Timer?
@@ -90,14 +100,14 @@ final class Dashboard: NSObject, ObservableObject {
     private var lastFront: AppChoice?
     private var active = Set<String>()
     private var detectedGames = Set<String>()
-    private var manual: Profile = .diario
+    private var manual: Profile = .daily
     private(set) var connected = false
     private(set) var mode: Mode?
     private(set) var level = 0
     private(set) var source: Int32 = -1
     private(set) var low = false
     private(set) var limited = false
-    private(set) var selected: Profile = .diario
+    private(set) var selected: Profile = .daily
     private(set) var explanation = ""
     private(set) var readings: [Reading] = []
     private(set) var usage: Int?
@@ -109,11 +119,13 @@ final class Dashboard: NSObject, ObservableObject {
     private(set) var paused = false
     var onStatus: (() -> Void)?
 
-    override init() {
-        defaults.register(defaults: ["automatic":true, "number":true, "fallback":"trabajo"])
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        customProfiles = (try? JSONDecoder().decode([CustomProfile].self, from: defaults.data(forKey: "customProfiles") ?? Data())) ?? []
+        defaults.register(defaults: ["automatic":true, "number":true, "fallback":"work"])
         automatic = defaults.bool(forKey: "automatic")
         showNumber = defaults.bool(forKey: "number")
-        fallback = Profile(rawValue: defaults.string(forKey:"fallback") ?? "") ?? .trabajo
+        fallback = Profile(rawValue: defaults.string(forKey:"fallback") ?? "") ?? .work
         rules = (try? JSONDecoder().decode([AppRule].self, from: defaults.data(forKey: "rules") ?? Data())) ?? []
         super.init()
     }
@@ -121,33 +133,39 @@ final class Dashboard: NSObject, ObservableObject {
     var thermal: String {
         switch level {
         case 0: return "Normal"
-        case 1: return "Moderado"
-        case 2: return "Serio"
-        case 3: return "Crítico"
-        default: return "Sin datos"
+        case 1: return "Fair"
+        case 2: return "Serious"
+        case 3: return "Critical"
+        default: return "Unknown"
         }
     }
     var power: String {
-        if low { return "Bajo consumo" }
-        return source == 1 ? "Enchufada" : source == 0 ? "Batería" : "Sin datos"
+        if low { return "Low Power Mode" }
+        return source == 1 ? "Plugged in" : source == 0 ? "Battery" : "Unknown"
     }
     var modeLabel: String {
         if let mode { return mode.description }
-        if connected { return "Modo de pantalla desconocido" }
-        if !screens.isEmpty { return "Control en pausa" }
-        return internalMode ?? "Sin monitor externo activo"
+        if connected { return "Unknown display mode" }
+        if !screens.isEmpty { return "Control paused" }
+        return internalMode ?? "No active external display"
     }
     var info: String {
-        "Pulso · GPU \(usage.map { "\($0) %" } ?? "—") · Estado térmico \(thermal.lowercased())\n\(modeLabel) · \(power)"
+        "Pulso · GPU \(usage.map { "\($0) %" } ?? "—") · Thermal state \(thermal.lowercased())\n\(modeLabel) · \(power)"
     }
     func target(_ p: Profile) -> Mode? { catalog?.target(p) }
+    func label(_ p: Profile) -> String {
+        if case let .custom(id) = p {
+            return customProfiles.first { $0.id == id }?.name ?? "Unavailable profile"
+        }
+        return p.label
+    }
     func description(for p: Profile) -> String {
-        guard let mode = target(p) else { return "Sin modo compatible" }
-        return "\(mode.width) × \(mode.height) · " + (mode.scale == 2 ? "HiDPI" : "Sin HiDPI")
+        guard let mode = target(p) else { return "Unavailable on this connection" }
+        return "\(mode.width) × \(mode.height) · " + (mode.scale == 2 ? "HiDPI" : "Standard")
     }
     func ruleLabel(_ p: Profile) -> String {
-        guard let mode = target(p) else { return p.label }
-        return "\(p.label) · \(mode.hz) Hz" + (mode.scale == 1 ? " sin HiDPI" : "")
+        guard let mode = target(p) else { return label(p) }
+        return "\(label(p)) · \(mode.hz) Hz" + (mode.scale == 1 ? " · Standard" : "")
     }
 
     func start() {
@@ -220,6 +238,7 @@ final class Dashboard: NSObject, ObservableObject {
     }
     private func rescan() {
         display.scan()
+        if display.settling { screen(); return }
         updateCatalog()
         updateApps()
         tick()
@@ -287,30 +306,31 @@ final class Dashboard: NSObject, ObservableObject {
         let front = lastFront?.id
         let desire = automatic ? Automatic.resolve(front: front, running: running, rules: rules, fallback: fallback) : manual
         let choice = catalog?.choose(desire, limited: limited)
-        let blocked = limited && desire != .ahorro
+        let blocked = limited && target(desire) != choice
         let missing = target(desire) == nil
-        selected = (blocked || missing) ? .diario : desire
+        selected = (blocked || missing) ? .daily : desire
         if let choice { display.apply(choice, userInitiated: explicit) }
         connected = display.connected
         mode = display.current
         paused = display.suspended || choice == nil
-        if !connected { explanation = screens.isEmpty ? "Se activa al conectar un monitor compatible." : "Elegí el monitor que querés controlar." }
-        else if choice == nil { explanation = "No hay un modo seguro de hasta 60 Hz a esta escala." }
+        if !connected { explanation = screens.isEmpty ? "Connect an external display to use profiles." : "Choose a display to control." }
+        else if choice == nil { explanation = "No safe fallback at 60 Hz or less at this scale." }
         else if let error = display.errorText { explanation = error }
         else if limited {
-            let cause = level >= 2 ? "Calor" : low ? "Bajo consumo" : source == 0 ? "Batería" : source != 1 ? "Fuente desconocida" : "Esperando 30 s de estabilidad"
-            explanation = "\(cause) · Límite de 60 Hz"
-        } else if missing { explanation = "\(desire.label) no disponible · Se usa Diario" }
+            let cause = level >= 2 ? "Thermal protection" : low ? "Low Power Mode" : source == 0 ? "Battery" : source != 1 ? "Unknown power source" : "Waiting for 30 s of stable conditions"
+            explanation = "\(cause) · 60 Hz limit"
+        } else if missing { explanation = "\(label(desire)) unavailable · Using Daily" }
         else {
             let match = Automatic.match(front: front, running: running, rules: rules)
-            let origin = automatic ? (match?.name ?? "Perfil base") : "Manual"
-            explanation = desire == .trabajo && choice == target(.diario) ? "\(origin) · Sin frecuencia superior a esta escala" : "\(origin) · \(selected.label)"
+            let origin = automatic ? (match?.name ?? "Default") : "Manual"
+            explanation = desire == .work && choice == target(.daily) ? "\(origin) · No faster mode at this scale" : "\(origin) · \(label(selected))"
         }
         onStatus?()
         if visible { objectWillChange.send() }
     }
 
     func choose(_ p: Profile) {
+        guard target(p) != nil else { return }
         manual = p
         storeAutomatic(false, resume: true)
     }
@@ -333,6 +353,51 @@ final class Dashboard: NSObject, ObservableObject {
         defaults.set(value, forKey: "number")
         onStatus?()
     }
+    // A saved profile is always local to the selected display. Recheck immediately
+    // before saving in case the user moved the video cable while editing.
+    func saveProfile(_ record: CustomProfile, apply: Bool) -> String? {
+        display.scan()
+        updateCatalog()
+        guard !display.settling, screenKey == record.screenKey, availableModes.contains(record.mode),
+              target(.daily) != nil else {
+            reevaluate()
+            return "This display mode is no longer available. Check the connection."
+        }
+        guard let name = CustomProfile.validName(record.name, existing: savedHere, excluding: record.id) else {
+            return "Use a unique name of up to 32 characters."
+        }
+        let updated = CustomProfile(id: record.id, name: name, screenKey: record.screenKey, mode: record.mode)
+        var records = customProfiles
+        if let index = records.firstIndex(where: { $0.id == record.id }) {
+            guard records[index].screenKey == record.screenKey else { return "Display changed." }
+            records[index] = updated
+        } else {
+            records.append(updated)
+        }
+        guard let data = try? JSONEncoder().encode(records) else { return "Unable to save this profile." }
+        defaults.set(data, forKey: "customProfiles")
+        customProfiles = records
+        updateCatalog()
+        if apply { choose(.custom(record.id)) } else { reevaluate() }
+        return nil
+    }
+
+    func removeProfile(_ record: CustomProfile) {
+        let profile = Profile.custom(record.id)
+        guard customProfiles.contains(record) else { return }
+        customProfiles.removeAll { $0.id == record.id }
+        rules.removeAll { $0.profile == profile }
+        if fallback == profile {
+            fallback = .work
+            defaults.set(fallback.rawValue, forKey: "fallback")
+        }
+        if manual == profile { manual = .daily }
+        defaults.set(try? JSONEncoder().encode(customProfiles), forKey: "customProfiles")
+        defaults.set(try? JSONEncoder().encode(rules), forKey: "rules")
+        updateCatalog()
+        reevaluate()
+    }
+
     func setRule(_ app: AppChoice, _ profile: Profile?) {
         rules.removeAll { $0.id == app.id }
         if let profile { rules.append(AppRule(id: app.id, name: app.name, profile: profile)) }

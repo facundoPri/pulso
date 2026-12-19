@@ -1,9 +1,9 @@
 import XCTest
-import Perfil
+import Profiles
 
 final class ProtectionTests: XCTestCase {
     func testMissingDesktopPreventsEvenAnExplicitlyAvailableProfile() {
-        // El escritorio de 60 Hz sin HiDPI no sirve como modo de restauración.
+        // A standard 60 Hz mode cannot restore a HiDPI desktop.
         let modes: [Mode] = [Mode(2560, 1440, 1, 60), .play, .smooth, .eco]
         let catalog = ProfileCatalog(modes: modes, baseline: .desktop)
         for profile in Profile.allCases {
@@ -15,11 +15,11 @@ final class ProtectionTests: XCTestCase {
         let play = Mode(1920, 1080, 2, 120)
         let smooth = Mode(2560, 1440, 2, 75)
         let catalog = ProfileCatalog(modes: [.desktop, Mode(1920, 1080, 1, 60), play, smooth], baseline: .desktop)
-        XCTAssertNil(catalog.target(.ahorro))
-        XCTAssertEqual(catalog.choose(.ahorro, limited: false), .desktop)
-        XCTAssertEqual(catalog.target(.juego), play)
-        XCTAssertEqual(catalog.target(.fluido), smooth)
-        XCTAssertEqual(catalog.target(.trabajo), smooth)
+        XCTAssertNil(catalog.target(.eco))
+        XCTAssertEqual(catalog.choose(.eco, limited: false), .desktop)
+        XCTAssertEqual(catalog.target(.gaming), play)
+        XCTAssertEqual(catalog.target(.smooth), smooth)
+        XCTAssertEqual(catalog.target(.work), smooth)
     }
 
     func testProtectionPreservesEcoScaleAndBlocksFastHiDPI() {
@@ -29,7 +29,7 @@ final class ProtectionTests: XCTestCase {
             var state = GuardState()
             let limited = state.limited(ac: ac, low: low, thermal: thermal, now: 0)
             for profile in Profile.allCases {
-                XCTAssertEqual(catalog.choose(profile, limited: limited), profile == .ahorro ? .eco : .desktop)
+                XCTAssertEqual(catalog.choose(profile, limited: limited), profile == .eco ? .eco : .desktop)
             }
         }
     }
@@ -48,7 +48,7 @@ final class ProtectionTests: XCTestCase {
         XCTAssertTrue(limited(90.99, thermal: 1))
         XCTAssertFalse(limited(91, thermal: 1))
         XCTAssertTrue(limited(92, thermal: 3))
-        XCTAssertTrue(limited(150)) // La espera empieza en la primera lectura favorable.
+        XCTAssertTrue(limited(150)) // The cooldown starts on the first favorable reading.
         XCTAssertFalse(limited(180))
     }
 }

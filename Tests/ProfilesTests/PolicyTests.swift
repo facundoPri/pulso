@@ -1,5 +1,5 @@
 import XCTest
-import Perfil
+import Profiles
 
 final class PolicyTests: XCTestCase {
     let modes: [Mode] = [.desktop, .eco, .smooth, .play]
@@ -9,28 +9,28 @@ final class PolicyTests: XCTestCase {
         return ProfileCatalog(modes: modes + extra, baseline: .desktop).choose(p, limited: restricted)
     }
     func testActual() {
-        XCTAssertEqual(pick(.diario), .desktop)
-        XCTAssertEqual(pick(.trabajo), .desktop)
-        XCTAssertEqual(pick(.fluido), .smooth)
-        XCTAssertEqual(pick(.juego), .play)
-        XCTAssertEqual(pick(.ahorro), .eco)
+        XCTAssertEqual(pick(.daily), .desktop)
+        XCTAssertEqual(pick(.work), .desktop)
+        XCTAssertEqual(pick(.smooth), .smooth)
+        XCTAssertEqual(pick(.gaming), .play)
+        XCTAssertEqual(pick(.eco), .eco)
     }
     func testReopenFromEveryKnownPreset() {
         for start in modes {
             let catalog = ProfileCatalog(modes: modes, baseline: start, knownPanel: true)
-            XCTAssertEqual(catalog.target(.diario), .desktop)
-            XCTAssertEqual(catalog.target(.ahorro), .eco)
-            XCTAssertEqual(catalog.target(.fluido), .smooth)
-            XCTAssertEqual(catalog.target(.juego), .play)
+            XCTAssertEqual(catalog.target(.daily), .desktop)
+            XCTAssertEqual(catalog.target(.eco), .eco)
+            XCTAssertEqual(catalog.target(.smooth), .smooth)
+            XCTAssertEqual(catalog.target(.gaming), .play)
         }
-        XCTAssertEqual(ProfileCatalog(modes: modes, baseline: .eco).target(.diario), .eco)
+        XCTAssertEqual(ProfileCatalog(modes: modes, baseline: .eco).target(.daily), .eco)
     }
     func testBetterLink() {
         let optimum = Mode(2560,1440,2,100)
         let fast = Mode(2560,1440,2,120)
-        XCTAssertEqual(pick(.trabajo,true,false,false,[fast,optimum]),optimum)
-        XCTAssertEqual(pick(.trabajo,true,false,false,[fast]),fast)
-        XCTAssertEqual(pick(.trabajo,true,false,false,[Mode(2560,1440,1,100)]),.desktop)
+        XCTAssertEqual(pick(.work,true,false,false,[fast,optimum]),optimum)
+        XCTAssertEqual(pick(.work,true,false,false,[fast]),fast)
+        XCTAssertEqual(pick(.work,true,false,false,[Mode(2560,1440,1,100)]),.desktop)
     }
     func testBatteryAndHeat() {
         for p in Profile.allCases {
@@ -40,8 +40,8 @@ final class PolicyTests: XCTestCase {
         }
     }
     func testDisconnect() {
-        XCTAssertNil(ProfileCatalog(modes: [], baseline: .desktop).choose(.juego, limited: false))
-        XCTAssertNil(ProfileCatalog(modes: [.smooth], baseline: .desktop).choose(.trabajo, limited: false))
+        XCTAssertNil(ProfileCatalog(modes: [], baseline: .desktop).choose(.gaming, limited: false))
+        XCTAssertNil(ProfileCatalog(modes: [.smooth], baseline: .desktop).choose(.work, limited: false))
     }
     func testHysteresis() {
         var g=GuardState()

@@ -18,7 +18,7 @@ public struct AppRule: Codable, Equatable, Identifiable {
         let raw = try values.decode(String.self, forKey: .profile)
         guard let profile = Profile(rawValue: raw) else {
             throw DecodingError.dataCorruptedError(
-                forKey: .profile, in: values, debugDescription: "Perfil desconocido: \(raw)"
+                forKey: .profile, in: values, debugDescription: "Unknown profile: \(raw)"
             )
         }
         try self.init(id: values.decode(String.self, forKey: .id),
@@ -35,7 +35,7 @@ public struct AppRule: Codable, Equatable, Identifiable {
 }
 
 public enum Automatic {
-    /// Usar la misma clave para crear reglas y para identificar las apps en ejecución.
+    /// Use the same key for saved rules and running applications.
     public static func key(bundleID: String?, executable: String?, name: String) -> String {
         func clean(_ value: String?) -> String {
             (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -46,7 +46,7 @@ public enum Automatic {
 
         let label = clean(name)
         let binary = filename(clean(executable))
-        // Wine puede publicar el mismo identificador de paquete para varios juegos.
+        // Wine can expose the same bundle ID for multiple games.
         if label.hasSuffix(".exe") { return "exe:" + filename(label) }
         if binary.hasSuffix(".exe") { return "exe:" + binary }
         let bundle = clean(bundleID)
@@ -61,11 +61,11 @@ public enum Automatic {
     }
 
     public static func match(front: String?, running: Set<String>, rules: [AppRule]) -> AppRule? {
-        // Un cambio de foco durante el juego no debe renegociar la señal de video.
-        if let game = rules.first(where: { $0.profile == .juego && !$0.id.isEmpty && running.contains($0.id) }) {
+        // Keep the gaming mode active when the game loses focus.
+        if let game = rules.first(where: { $0.profile == .gaming && !$0.id.isEmpty && running.contains($0.id) }) {
             return game
         }
-        // Wine puede omitir el nombre del .exe al cambiar el foco.
+        // Wine may omit the executable name when focus changes.
         if let wine = rules.first(where: { $0.id.hasPrefix("exe:") && running.contains($0.id) }) {
             return wine
         }

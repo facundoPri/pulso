@@ -1,12 +1,16 @@
 import SwiftUI
-import Perfil
+import Profiles
 
 struct PanelView: View {
     @ObservedObject var model: Dashboard
     @State var settings = false
+    @State var editor: EditRequest? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if settings {
+            if let editor {
+                ProfileEditor(model: model, request: editor) { self.editor = nil }
+                    .id(editor.id)
+            } else if settings {
                 Preferences(model: model) { settings = false }
             } else {
                 dashboard
@@ -31,8 +35,8 @@ struct PanelView: View {
                 Text(model.screenTitle).lineLimit(1).truncationMode(.middle)
             }
             .menuStyle(.borderlessButton)
-            .accessibilityLabel("Elegir monitor")
-            .help("Elegí el monitor al que se aplicarán los perfiles.")
+            .accessibilityLabel("Choose display")
+            .help("Choose which external display to control.")
         } else {
             Text(model.screenTitle).lineLimit(1).truncationMode(.middle).help(model.screenTitle)
         }
@@ -65,11 +69,11 @@ struct PanelView: View {
                 profiles
             } else {
                 VStack(alignment: .leading, spacing: 5) {
-                    Label(model.screens.isEmpty ? "Perfiles de pantalla" : "Control en pausa", systemImage: "display.2")
+                    Label(model.screens.isEmpty ? "Display profiles" : "Control paused", systemImage: "display.2")
                         .font(.system(size:13,weight:.semibold))
                     Text(model.screens.isEmpty
-                         ? "Conectá un monitor en modo extendido para ver sus perfiles. Podés preparar las reglas ahora."
-                         : "Elegí un monitor en el menú de arriba. Pulso solo cambia el que elijas.")
+                         ? "Connect a display in extended mode to see available profiles. You can set up app rules now."
+                         : "Choose a display above. Pulso only changes the display you select.")
                         .font(.system(size:12)).foregroundStyle(.secondary)
                         .fixedSize(horizontal:false,vertical:true)
                 }
@@ -85,7 +89,7 @@ struct PanelView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 VStack(alignment:.leading,spacing: 3) {
-                    Text(model.paused ? "Control en pausa" : "Automático").font(.system(size:13,weight:.semibold))
+                    Text(model.paused ? "Control paused" : "Automatic").font(.system(size:13,weight:.semibold))
                     Text(model.explanation)
                         .foregroundStyle(.secondary)
                         .font(.system(size:11))
@@ -94,36 +98,67 @@ struct PanelView: View {
                 }
                 Spacer(minLength:0)
                 if model.paused {
-                    Button("Activar") { model.setAuto(true) }
-                        .disabled(model.target(.diario) == nil)
-                        .help("Permitir que Pulso aplique las reglas a esta pantalla.")
+                    Button("Enable") { model.setAuto(true) }
+                        .disabled(model.target(.daily) == nil)
+                        .help("Allow Pulso to apply rules to this display.")
                 } else {
-                    Toggle("Automático",isOn: Binding(get:{ model.automatic },set:model.setAuto))
+                    Toggle("Automatic",isOn: Binding(get:{ model.automatic },set:model.setAuto))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                        .help("Elegí un perfil abajo para pasar a modo manual.")
+                        .help("Choose a profile below to switch to manual control.")
                 }
             }
             .padding(.horizontal,18).padding(.vertical,14)
             Divider().padding(.horizontal,16)
-            VStack(spacing: 1) {
-                ForEach(Profile.allCases,id:\.self) { profile in
-                    ProfileRow(model:model,profile:profile)
+            HStack {
+                Text("PROFILES").font(.system(size:10,weight:.semibold)).tracking(0.8).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    guard let key = model.screenKey, let base = model.mode ?? model.target(.daily) else { return }
+                    editor = EditRequest(key: key, initial: base)
+                } label: {
+                    Label("New Profile", systemImage:"plus").font(.system(size:12,weight:.medium))
                 }
+                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .disabled(model.target(.daily) == nil || model.screenKey == nil)
+                .keyboardShortcut("n",modifiers:.command)
             }
-            .padding(.horizontal,9).padding(.vertical,7)
+            .padding(.horizontal,18).padding(.top,10).padding(.bottom,5)
+            ScrollView {
+                VStack(spacing:1) {
+                    ForEach(model.savedHere) { profile in
+                        HStack(spacing:0) {
+                            ProfileRow(model:model,profile:.custom(profile.id))
+                            Button {
+                                editor = EditRequest(key:profile.screenKey, initial:profile.mode, existing:profile)
+                            } label: {
+                                Image(systemName:"pencil").frame(width:26,height:32).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .help("Edit " + profile.name)
+                            .accessibilityLabel("Edit " + profile.name)
+                        }
+                    }
+                    ForEach(Profile.allCases,id:\.self) { profile in
+                        ProfileRow(model:model,profile:profile)
+                    }
+                }
+                .padding(.horizontal,9)
+            }
+            .frame(height: CGFloat(min(7, model.options.count))*44)
+            .padding(.bottom,7)
         }
     }
 
     private var footer: some View {
             HStack {
                 Button { settings = true } label: {
-                    Label("Reglas y ajustes",systemImage:"gearshape")
+                    Label("Rules & Settings",systemImage:"gearshape")
                 }
                 .keyboardShortcut(",",modifiers:.command)
                 Spacer()
-                Button("Salir") { NSApp.terminate(nil) }
+                Button("Quit") { NSApp.terminate(nil) }
                     .keyboardShortcut("q",modifiers: .command)
-                    .help("Cerrar Pulso y restaurar el modo de pantalla inicial.")
+                    .help("Quit Pulso and restore the original display mode.")
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
             .padding(.horizontal,18).padding(.vertical,12)
@@ -137,8 +172,8 @@ private struct ProfileRow: View {
     var body: some View {
         let selected = model.selected == profile && !model.paused
         let hz = model.target(profile)?.hz
-        let locked = model.limited && (profile == .juego || profile == .fluido)
-        let disabled = hz == nil || locked || !model.connected || model.target(.diario) == nil
+        let locked = model.limited && (hz ?? 0) > 60
+        let disabled = hz == nil || locked || !model.connected || model.target(.daily) == nil
         Button {
             model.choose(profile)
         } label: {
@@ -149,11 +184,11 @@ private struct ProfileRow: View {
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
                     .accessibilityHidden(true)
                 VStack(alignment:.leading,spacing: 1) {
-                    Text(profile.label).font(.system(size:13,weight:.medium))
+                    Text(model.label(profile)).font(.system(size:13,weight:.medium)).lineLimit(1)
                     Text(model.description(for: profile)).font(.system(size:11)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(hz.map { "\(model.limited && profile == .trabajo ? (model.target(.diario)?.hz ?? $0) : $0) Hz" } ?? "—")
+                Text(hz.map { "\($0) Hz" } ?? "—").fixedSize()
                     .font(.system(size:12,weight:.medium)).monospacedDigit()
                 Image(systemName: locked ? "lock" : "checkmark.circle.fill")
                     .font(.system(size:14,weight:.medium))
@@ -172,7 +207,7 @@ private struct ProfileRow: View {
         .disabled(disabled)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hover = $0 }
-        .help(locked ? "El límite de 60 Hz está activo." : disabled ? "Modo no disponible en esta conexión." : "\(profile.hint). Activar \(profile.label) y pasar a control manual.")
+        .help(locked ? "Limited to 60 Hz by power or thermal protection." : disabled ? "This connection does not offer this mode." : "\(profile.hint). Enable \(model.label(profile)) and switch to manual control.")
     }
 }
 
@@ -185,7 +220,7 @@ private struct Metrics: View {
         HStack(spacing: 0) {
             VStack(alignment:.leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Uso de GPU").font(.system(size:11,weight:.medium))
+                    Text("GPU usage").font(.system(size:11,weight:.medium))
                     Spacer()
                     Text("1 min").font(.system(size:10))
                 }.foregroundStyle(.secondary)
@@ -201,10 +236,10 @@ private struct Metrics: View {
             .frame(maxWidth:.infinity,alignment:.leading)
             .padding(.horizontal,14)
             .accessibilityElement(children:.combine)
-            .help("Uso total de la GPU de la Mac en el último minuto.")
+            .help("GPU utilization over the last minute.")
             Divider().frame(height:63)
             VStack(alignment:.leading,spacing: 7) {
-                Text("Estado térmico").font(.system(size:11,weight:.medium)).foregroundStyle(.secondary)
+                Text("Thermal state").font(.system(size:11,weight:.medium)).foregroundStyle(.secondary)
                 HStack(spacing:5) {
                     Image(systemName:"thermometer.medium")
                         .foregroundStyle(thermalTint)
@@ -220,7 +255,7 @@ private struct Metrics: View {
             .frame(width:120,alignment:.leading)
             .padding(.horizontal,14)
             .accessibilityElement(children:.combine)
-            .help("Presión térmica de la Mac según macOS. El adaptador no tiene una lectura disponible.")
+            .help("Thermal pressure reported by macOS. This does not measure the adapter.")
         }
         .padding(.vertical,12)
         .background(RoundedRectangle(cornerRadius: 13,style:.continuous).fill(Color.primary.opacity(0.048)))

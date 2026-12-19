@@ -10,9 +10,9 @@ case "$mode" in
     if pgrep -x Pulso >/dev/null; then
       /usr/bin/osascript -e 'tell application id "app.facundopri.pulso" to quit' >/dev/null
       sleep 1
-      if pgrep -x Pulso >/dev/null; then echo "Cerrá Pulso para continuar"; exit 1; fi
+      if pgrep -x Pulso >/dev/null; then echo "Quit Pulso to continue"; exit 1; fi
     fi ;;
-  *) echo "Usá --build-only, --release, --preview, --verify, --logs o --debug"; exit 2 ;;
+  *) echo "Use --build-only, --release, --preview, --verify, --logs or --debug"; exit 2 ;;
 esac
 scratch="${PULSO_BUILD_DIR:-$PWD/.build}"
 flags=(--scratch-path "$scratch" -c release)

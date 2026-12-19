@@ -1,30 +1,30 @@
 import XCTest
-import Perfil
+import Profiles
 
 final class AutomaticTests: XCTestCase {
-    private let editor = AppRule(id: "org.example.editor", name: "Editor", profile: .trabajo)
-    private let game = AppRule(id: "exe:uno.exe", name: "Uno.exe", profile: .juego)
+    private let editor = AppRule(id: "org.example.editor", name: "Editor", profile: .work)
+    private let game = AppRule(id: "exe:uno.exe", name: "Uno.exe", profile: .gaming)
 
     func testGameKeepsPriorityUntilExit() {
         let rules = [editor, game]
         let running: Set<String> = [editor.id, game.id]
         for front in [game.id, editor.id, "org.example.other", nil] {
             XCTAssertEqual(Automatic.resolve(front: front, running: running,
-                                             rules: rules, fallback: .diario), .juego)
+                                             rules: rules, fallback: .daily), .gaming)
         }
         XCTAssertEqual(Automatic.resolve(front: editor.id, running: [editor.id],
-                                         rules: rules, fallback: .diario), .trabajo)
+                                         rules: rules, fallback: .daily), .work)
         XCTAssertEqual(Automatic.resolve(front: nil, running: [editor.id],
-                                         rules: rules, fallback: .ahorro), .ahorro)
+                                         rules: rules, fallback: .eco), .eco)
     }
 
     func testFrontmostNeedsExactRuleAndNoImplicitMappings() {
         XCTAssertEqual(Automatic.resolve(front: editor.id + ".helper", running: [editor.id],
-                                         rules: [editor], fallback: .fluido), .fluido)
+                                         rules: [editor], fallback: .smooth), .smooth)
         XCTAssertEqual(Automatic.resolve(front: game.id, running: [game.id],
-                                         rules: [], fallback: .diario), .diario)
+                                         rules: [], fallback: .daily), .daily)
         XCTAssertEqual(Automatic.resolve(front: game.id, running: [],
-                                         rules: [game], fallback: .diario), .juego)
+                                         rules: [game], fallback: .daily), .gaming)
     }
 
     func testWineGamesShareWrapperButNotKey() {
@@ -35,7 +35,7 @@ final class AutomaticTests: XCTestCase {
         XCTAssertEqual(second, "exe:dos.exe")
         XCTAssertEqual(Automatic.key(bundleID: nil, executable: "/games/UNO.exe", name: "Uno"), first)
         XCTAssertEqual(Automatic.resolve(front: second, running: [second],
-                                         rules: [game], fallback: .ahorro), .ahorro)
+                                         rules: [game], fallback: .eco), .eco)
     }
 
     func testStableNativeKeysAndMissingMetadata() {
@@ -45,14 +45,14 @@ final class AutomaticTests: XCTestCase {
         XCTAssertEqual(Automatic.key(bundleID: nil, executable: nil, name: " Bar "), "name:bar")
         let empty = Automatic.key(bundleID: nil, executable: nil, name: " ")
         XCTAssertEqual(empty, "")
-        let invalid = AppRule(id: empty, name: "", profile: .juego)
+        let invalid = AppRule(id: empty, name: "", profile: .gaming)
         XCTAssertEqual(Automatic.resolve(front: empty, running: [empty],
-                                         rules: [invalid], fallback: .diario), .diario)
+                                         rules: [invalid], fallback: .daily), .daily)
     }
 
     func testRuleCoding() throws {
         var rules = [editor, game]
-        rules[0].profile = .fluido
+        rules[0].profile = .smooth
         let encoded = try JSONEncoder().encode(rules)
         XCTAssertEqual(try JSONDecoder().decode([AppRule].self, from: encoded), rules)
         let invalid = Data(#"{"id":"app","name":"App","profile":"otro"}"#.utf8)
@@ -62,7 +62,7 @@ final class AutomaticTests: XCTestCase {
 
 extension AutomaticTests {
     func testWineAlternativeUntilExitAndGamePriority() {
-        let wine = AppRule(id: "exe:dos.exe", name: "Dos", profile: .fluido)
+        let wine = AppRule(id: "exe:dos.exe", name: "Dos", profile: .smooth)
         let rules = [editor, wine, game]
         XCTAssertEqual(Automatic.match(front: editor.id, running: [wine.id, editor.id], rules: rules), wine)
         XCTAssertEqual(Automatic.match(front: nil, running: [wine.id, game.id], rules: rules), game)

@@ -2,7 +2,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import Panel
-import Perfil
+import Profiles
 
 struct Problem: Error, CustomStringConvertible {
     let description: String
@@ -14,13 +14,14 @@ func identify() throws -> CGDirectDisplayID {
     var count: UInt32 = 0
     guard CGGetOnlineDisplayList(UInt32(ids.count), &ids, &count) == .success,
           Int(count) < ids.count else {
-        throw Problem("No se pudieron enumerar todas las pantallas.")
+        throw Problem("Could not enumerate all displays.")
     }
     let external = ids.prefix(Int(count)).filter {
         CGDisplayIsBuiltin($0) == 0 && CGDisplayIsActive($0) != 0
     }
-    guard external.count == 1, let id = external.first, CGDisplayIsInMirrorSet(id) == 0 else {
-        throw Problem("Se necesita una sola pantalla externa activa en modo extendido.")
+    guard external.count == 1, let id = external.first,
+          CGDisplayIsAsleep(id) == 0, CGDisplayIsInMirrorSet(id) == 0 else {
+        throw Problem("Connect one active external display in extended desktop mode.")
     }
     return id
 }
@@ -44,26 +45,27 @@ struct Monitor {
     }
 
     func catalog(baseline: Mode) -> ProfileCatalog {
-        ProfileCatalog(modes: modes.compactMap(descriptor), baseline: baseline)
+        let options = modes.compactMap(descriptor)
+        return ProfileCatalog(modes: options, baseline: baseline, knownPanel: ProfileCatalog.hasDesktopPresets(options))
     }
 
     func current() throws -> CGDisplayMode {
         guard try identify() == id, let mode = CGDisplayCopyDisplayMode(id) else {
-            throw Problem("La pantalla externa cambió o se desconectó.")
+            throw Problem("The external display changed or disconnected.")
         }
         return mode
     }
 
     func set(_ mode: CGDisplayMode, replacing expected: Int32) throws {
         guard try current().ioDisplayModeID == expected else {
-            throw Problem("Cambió el modo de pantalla. Se detiene el seguimiento.")
+            throw Problem("Another process changed the display mode. Stopping.")
         }
         guard CGDisplaySetDisplayMode(id, mode, nil) == .success else {
-            throw Problem("macOS rechazó el modo solicitado.")
+            throw Problem("macOS rejected the requested mode.")
         }
         Thread.sleep(forTimeInterval: 2)
         guard try current().ioDisplayModeID == mode.ioDisplayModeID else {
-            throw Problem("No se pudo confirmar el cambio de modo.")
+            throw Problem("Could not confirm the display mode change.")
         }
     }
 }
@@ -74,28 +76,22 @@ struct Environment {
     let thermal = ProcessInfo.processInfo.thermalState.rawValue
     var ac: Bool { source == 1 }
     var status: String {
-        let e = source == 1 ? "corriente" : (source == 0 ? "batería" : "fuente desconocida")
-        let t = [0: "nominal", 1: "moderada", 2: "seria", 3: "crítica"][thermal] ?? "desconocida"
-        return "Energía: \(e) · Presión térmica de la Mac: \(t) · Bajo consumo: \(low ? "sí" : "no")"
+        let power = source == 1 ? "AC" : (source == 0 ? "Battery" : "Unknown")
+        let state = [0: "Normal", 1: "Fair", 2: "Serious", 3: "Critical"][thermal] ?? "Unknown"
+        return "Power: \(power) · Thermal state: \(state) · Low Power Mode: \(low ? "On" : "Off")"
     }
 }
 
-func label(_ value: Int32) -> String {
-    [0: "Off", 1: "Normal", 2: "Fast", 3: "Faster", -4: "control USB no disponible para esta pantalla"][value] ?? "sin lectura USB"
-}
-
-func report(_ monitor: Monitor) throws {
+func report() throws {
     let env = Environment()
-    let current = try monitor.current()
     print(env.status)
-    var previous: Int32 = -1
-    let value = PanelResponse(-1, -1, &previous)
-    print("Respuesta del panel: \(label(value))")
+    let monitor = try Monitor()
+    let current = try monitor.current()
     guard let baseline = descriptor(current) else {
-        print("Pantalla externa · \(current.width) × \(current.height) · Sin escala o frecuencia compatible con los perfiles.")
+        print("External display · \(current.width) × \(current.height) · Unsupported scale or refresh rate")
         return
     }
-    print("Pantalla externa · \(baseline)")
+    print("External display · \(baseline)")
     let catalog = monitor.catalog(baseline: baseline)
     let limited = !env.ac || env.low || env.thermal >= 2
     for profile in Profile.allCases {
@@ -103,37 +99,22 @@ func report(_ monitor: Monitor) throws {
         let chosen = catalog.choose(profile, limited: limited)
         var note = ""
         if chosen != nil && target == nil {
-            note = " (sin modo propio, se usa diario)"
+            note = " (unavailable, using Daily)"
         } else if limited && chosen != target {
-            note = " (limitado por energía o temperatura)"
+            note = " (limited by power or thermal state)"
         }
-        print("  \(profile.rawValue) → \(chosen?.description ?? "sin modo compatible")\(note)")
+        print("  \(profile.label) → \(chosen?.description ?? "No compatible mode")\(note)")
     }
-}
-
-func response(_ target: Int32, monitor: Monitor) throws {
-    var previous: Int32 = -1
-    let baseline = PanelResponse(-1, -1, &previous)
-    guard baseline != -4 else { throw Problem("El control USB de respuesta no está disponible para esta pantalla.") }
-    guard (0...3).contains(baseline) else { throw Problem("No se pudo leer el valor inicial por USB.") }
-    if baseline == target { print("Confirmado: \(label(target))."); return }
-    Thread.sleep(forTimeInterval: 0.35)
-    _ = try monitor.current()
-    let actual = PanelResponse(target, baseline, &previous)
-    guard actual == target else {
-        throw Problem("No se confirmó el valor solicitado. Consultá el estado de nuevo. Valor inicial: \(label(baseline)).")
-    }
-    print("Tiempo de respuesta verificado por USB: \(label(baseline)) → \(label(actual))")
 }
 
 func follow(_ profile: Profile, monitor: Monitor) throws {
     let start = try monitor.current()
     guard let baseline = descriptor(start) else {
-        throw Problem("No se pudo identificar la escala o frecuencia del modo inicial.")
+        throw Problem("Could not determine the scale or refresh rate of the original mode.")
     }
     let catalog = monitor.catalog(baseline: baseline)
-    if catalog.target(profile) == nil, catalog.target(.diario) != nil {
-        print("La conexión no ofrece un modo propio para \(profile.rawValue). Se usará diario.")
+    guard catalog.target(profile) != nil else {
+        throw Problem("\(profile.label) is unavailable on this connection.")
     }
     var stop = false
     var owned = start.ioDisplayModeID
@@ -149,32 +130,32 @@ func follow(_ profile: Profile, monitor: Monitor) throws {
         if owned != start.ioDisplayModeID, let current = try? monitor.current(), current.ioDisplayModeID == owned {
             do {
                 try monitor.set(start, replacing: owned)
-                print("Escritorio inicial restaurado.")
+                print("Original display mode restored.")
             } catch { print(error) }
         }
     }
-    print("Perfil \(profile.rawValue). Ctrl+C para salir y volver al escritorio inicial.")
+    print("Following \(profile.label). Press Ctrl+C to restore the original mode and quit.")
     var state = GuardState()
     var last: Mode?
     while !stop {
         let current = try monitor.current()
         guard current.ioDisplayModeID == owned else {
-            throw Problem("Otro ajuste cambió el modo. Se detiene el seguimiento.")
+            throw Problem("Another process changed the display mode. Stopping.")
         }
         let env = Environment()
         let limited = state.limited(ac: env.ac, low: env.low, thermal: env.thermal,
                                     now: ProcessInfo.processInfo.systemUptime)
         guard let requested = catalog.choose(profile, limited: limited) else {
-            throw Problem("Este perfil no tiene un modo compatible en la conexión actual.")
+            throw Problem("This profile has no compatible mode on the current connection.")
         }
         if descriptor(current) != requested {
             let selected = requested == baseline ? start : monitor.modes.first { descriptor($0) == requested }
-            guard let selected else { throw Problem("Modo no disponible.") }
+            guard let selected else { throw Problem("Display mode unavailable.") }
             try monitor.set(selected, replacing: owned)
             owned = selected.ioDisplayModeID
         }
         if requested != last {
-            print("\(env.status)\nModo verificado: \(requested)")
+            print("\(env.status)\nConfirmed mode: \(requested)")
             last = requested
             fflush(stdout)
         }
@@ -182,23 +163,26 @@ func follow(_ profile: Profile, monitor: Monitor) throws {
     }
 }
 
+let usage = """
+Usage:
+  pulso-cli status
+  pulso-cli follow daily|work|eco|smooth|gaming
+"""
 let args = Array(CommandLine.arguments.dropFirst())
 do {
-    switch args.first ?? "estado" {
-    case "estado" where args.count <= 1:
-        try report(Monitor())
-    case "respuesta":
-        guard args.count == 2, let value = ["normal": 1, "fast": 2, "faster": 3][args[1]] else {
-            throw Problem("Elegí normal, fast o faster.")
-        }
-        try response(Int32(value), monitor: Monitor())
-    case "seguir":
-        guard args.count == 2, let profile = Profile(rawValue: args[1]) else {
-            throw Problem("Elegí diario, trabajo, ahorro, fluido o juego.")
+    let command = args.first?.lowercased() ?? "status"
+    if args.count <= 1, ["help", "-h", "--help"].contains(command) {
+        print(usage)
+    } else if args.count <= 1, ["status", "estado"].contains(command) {
+        try report()
+    } else if args.count == 2, ["follow", "seguir"].contains(command) {
+        let name = args[1].lowercased()
+        guard let profile = Profile(rawValue: name), Profile.allCases.contains(profile) else {
+            throw Problem(usage)
         }
         try follow(profile, monitor: Monitor())
-    default:
-        throw Problem("Usá pulso-cli estado, pulso-cli seguir PERFIL o pulso-cli respuesta NIVEL.")
+    } else {
+        throw Problem(usage)
     }
 } catch {
     fputs("\(error)\n", stderr)

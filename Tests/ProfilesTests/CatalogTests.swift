@@ -1,5 +1,5 @@
 import XCTest
-import Perfil
+import Profiles
 
 final class CatalogTests: XCTestCase {
     func testDesktopWithLowResolutionAliases() {
@@ -10,14 +10,14 @@ final class CatalogTests: XCTestCase {
         ]
         for options in [modes, Array(modes.reversed()), modes + modes] {
             let catalog = ProfileCatalog(modes: options, baseline: .desktop)
-            XCTAssertEqual(catalog.target(.diario), .desktop)
-            XCTAssertEqual(catalog.target(.trabajo), .desktop)
-            XCTAssertEqual(catalog.choose(.trabajo, limited: false), .desktop)
-            XCTAssertEqual(catalog.target(.ahorro), .eco)
-            XCTAssertEqual(catalog.target(.fluido), .smooth)
-            XCTAssertEqual(catalog.target(.juego), .play)
+            XCTAssertEqual(catalog.target(.daily), .desktop)
+            XCTAssertEqual(catalog.target(.work), .desktop)
+            XCTAssertEqual(catalog.choose(.work, limited: false), .desktop)
+            XCTAssertEqual(catalog.target(.eco), .eco)
+            XCTAssertEqual(catalog.target(.smooth), .smooth)
+            XCTAssertEqual(catalog.target(.gaming), .play)
             for profile in Profile.allCases {
-                XCTAssertEqual(catalog.choose(profile, limited: true), profile == .ahorro ? .eco : .desktop)
+                XCTAssertEqual(catalog.choose(profile, limited: true), profile == .eco ? .eco : .desktop)
             }
         }
     }
@@ -27,11 +27,11 @@ final class CatalogTests: XCTestCase {
         let daily = Mode(1920, 1200, 2, 60)
         let catalog = ProfileCatalog(modes: [baseline, daily, Mode(1920, 1200, 2, 50)],
                                      baseline: baseline)
-        XCTAssertEqual(catalog.target(.diario), daily)
-        XCTAssertEqual(catalog.target(.trabajo), baseline)
-        XCTAssertEqual(catalog.target(.juego), baseline)
-        XCTAssertNil(catalog.target(.fluido))
-        XCTAssertNil(catalog.target(.ahorro))
+        XCTAssertEqual(catalog.target(.daily), daily)
+        XCTAssertEqual(catalog.target(.work), baseline)
+        XCTAssertEqual(catalog.target(.gaming), baseline)
+        XCTAssertNil(catalog.target(.smooth))
+        XCTAssertNil(catalog.target(.eco))
         for profile in Profile.allCases {
             XCTAssertEqual(catalog.choose(profile, limited: true), daily)
         }
@@ -59,18 +59,18 @@ final class CatalogTests: XCTestCase {
         for index in options.indices {
             let modes = [normal, Mode(3440, 1440, 1, 165)] + options.prefix(index + 1)
             let catalog = ProfileCatalog(modes: modes, baseline: normal)
-            XCTAssertEqual(catalog.target(.diario), normal)
-            XCTAssertEqual(catalog.target(.trabajo), options[index])
+            XCTAssertEqual(catalog.target(.daily), normal)
+            XCTAssertEqual(catalog.target(.work), options[index])
         }
     }
 
-    func testFluidoPreservesLogicalSizeAndPrefersSharpnessAtSameRate() {
+    func testSmoothPreservesLogicalSizeAndPrefersSharpnessAtSameRate() {
         let fast = Mode(2560, 1440, 2, 90)
         let sharp = Mode(2560, 1440, 2, 75)
         let options = [Mode.desktop, Mode(1280, 720, 2, 75), fast]
-        XCTAssertEqual(ProfileCatalog(modes: options, baseline: .desktop).target(.fluido), fast)
-        XCTAssertEqual(ProfileCatalog(modes: options + [.smooth], baseline: .desktop).target(.fluido), .smooth)
-        XCTAssertEqual(ProfileCatalog(modes: options + [.smooth, sharp], baseline: .desktop).target(.fluido), sharp)
+        XCTAssertEqual(ProfileCatalog(modes: options, baseline: .desktop).target(.smooth), fast)
+        XCTAssertEqual(ProfileCatalog(modes: options + [.smooth], baseline: .desktop).target(.smooth), .smooth)
+        XCTAssertEqual(ProfileCatalog(modes: options + [.smooth, sharp], baseline: .desktop).target(.smooth), sharp)
     }
 
     func testSavingPreservesAspectAndScaleInPortrait() {
@@ -79,17 +79,17 @@ final class CatalogTests: XCTestCase {
         let modes = [portrait, smaller, Mode(1080, 1920, 1, 50), Mode(1080, 1800, 1, 60),
                      Mode(720, 1280, 2, 60), Mode(1080, 1920, 1, 120)]
         let catalog = ProfileCatalog(modes: modes, baseline: portrait)
-        XCTAssertEqual(catalog.target(.ahorro), smaller)
-        XCTAssertEqual(catalog.choose(.ahorro, limited: true), smaller)
+        XCTAssertEqual(catalog.target(.eco), smaller)
+        XCTAssertEqual(catalog.choose(.eco, limited: true), smaller)
     }
 
     func testSavingRejectsTinyModesAndPrioritizesDesktopRefreshRate() {
         let tiny = [Mode.desktop, Mode(640, 360, 2, 60), Mode(960, 540, 2, 60)]
-        XCTAssertNil(ProfileCatalog(modes: tiny, baseline: .desktop).target(.ahorro))
+        XCTAssertNil(ProfileCatalog(modes: tiny, baseline: .desktop).target(.eco))
         let available = Mode(2048, 1152, 2, 60)
         let modes = tiny + [available, Mode(1920, 1080, 2, 24), Mode(1920, 1080, 2, 30)]
-        XCTAssertEqual(ProfileCatalog(modes: modes, baseline: .desktop).target(.ahorro), available)
-        XCTAssertEqual(ProfileCatalog(modes: modes + [.eco], baseline: .desktop).target(.ahorro), .eco)
+        XCTAssertEqual(ProfileCatalog(modes: modes, baseline: .desktop).target(.eco), available)
+        XCTAssertEqual(ProfileCatalog(modes: modes + [.eco], baseline: .desktop).target(.eco), .eco)
     }
 
     func testGameRejectsUpscalingAndChoosesBestMatchingDefinition() {
@@ -99,10 +99,10 @@ final class CatalogTests: XCTestCase {
                        Mode(1280, 800, 1, 120), Mode(1920, 1080, 1, 241),
                        Mode(1920, 1080, 1, 99), Mode(1920, 1080, 0, 120)]
         let catalog = ProfileCatalog(modes: invalid + [daily, fast], baseline: daily)
-        XCTAssertEqual(catalog.target(.juego), fast)
+        XCTAssertEqual(catalog.target(.gaming), fast)
         let native = Mode(1920, 1080, 1, 120)
         let options = [daily, fast, native, Mode(1280, 720, 1, 120)]
-        XCTAssertEqual(ProfileCatalog(modes: options, baseline: daily).target(.juego), native)
+        XCTAssertEqual(ProfileCatalog(modes: options, baseline: daily).target(.gaming), native)
     }
 
     func testGamePrefers120OrNearestSupportedRateWithinLimit() {
@@ -110,7 +110,7 @@ final class CatalogTests: XCTestCase {
         let candidates = [240, 165, 144, 100, 120].map { Mode(3840, 2160, 1, $0) }
         for index in candidates.indices {
             let modes = [daily] + candidates.prefix(index + 1)
-            XCTAssertEqual(ProfileCatalog(modes: modes, baseline: daily).target(.juego), candidates[index])
+            XCTAssertEqual(ProfileCatalog(modes: modes, baseline: daily).target(.gaming), candidates[index])
         }
     }
 
@@ -119,7 +119,7 @@ final class CatalogTests: XCTestCase {
                        Mode(Int.max, Int.max, 2, 60)]
         for baseline in invalid {
             let catalog = ProfileCatalog(modes: invalid + [.desktop], baseline: baseline)
-            XCTAssertNil(catalog.choose(.diario, limited: false))
+            XCTAssertNil(catalog.choose(.daily, limited: false))
         }
     }
 }

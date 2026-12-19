@@ -1,12 +1,11 @@
 import AppKit
 import ColorSync
 import CoreGraphics
-import Perfil
+import Profiles
 
 struct ExternalScreen: Identifiable, Equatable {
     let id: CGDirectDisplayID
     let name: String
-    let supportsUSB: Bool
 }
 
 @MainActor
@@ -20,6 +19,7 @@ final class DisplayEngine {
     private var original: CGDisplayMode?
     private var expected: CGDisplayMode?
     private var switching = false
+    private(set) var settling = false
     private var authorized: [String: Mode] = [:]
 
     private func authorize() {
@@ -29,6 +29,13 @@ final class DisplayEngine {
     }
 
     var connected: Bool { selected != nil }
+
+    // Prefer a stable identity over the transient CoreGraphics display number.
+    var screenKey: String? {
+        guard let selected, let preferred else { return nil }
+        // Identical monitors occasionally report the same UUID. Keep their settings separate.
+        return ambiguousID == nil ? preferred : "\(preferred)-display-\(selected.id)"
+    }
     var baseline: Mode? { original.flatMap(describe) }
     var modified: Bool { original?.ioDisplayModeID != expected?.ioDisplayModeID }
     private(set) var current: Mode?
@@ -36,12 +43,13 @@ final class DisplayEngine {
     private(set) var suspended = false
     private(set) var errorText: String?
 
-    // El número de pantalla puede cambiar al reconectar. No persistimos identificadores.
     private func identity(_ id: CGDirectDisplayID) -> String {
         if let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() {
             return CFUUIDCreateString(nil, uuid) as String
         }
-        return "\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))-\(id)"
+        let serial = CGDisplaySerialNumber(id)
+        let unique = serial == 0 ? "display-\(id)" : "serial-\(serial)"
+        return "\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))-\(unique)"
     }
 
     private func eligible(_ id: CGDirectDisplayID) -> Bool {
@@ -53,20 +61,17 @@ final class DisplayEngine {
     private func availableScreens() -> [ExternalScreen] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 32)
         var count: UInt32 = 0
-        guard CGGetOnlineDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
+        guard CGGetOnlineDisplayList(UInt32(ids.count), &ids, &count) == .success,
+              Int(count) < ids.count else { return [] }
         let online = ids.prefix(Int(count))
-        let compatible = online.filter {
-            CGDisplayVendorNumber($0) == 0x1e6d && [0x5bee, 0x5bbf, 0x5bc0].contains(CGDisplayModelNumber($0))
-        }
         return NSScreen.screens.compactMap { screen in
             let key = NSDeviceDescriptionKey("NSScreenNumber")
             guard let id = (screen.deviceDescription[key] as? NSNumber)?.uint32Value,
                   online.contains(id), eligible(id) else { return nil }
-            // CoreGraphics no expone un indicador público universal de monitor virtual.
+            // CoreGraphics has no public, universal flag for virtual displays.
             let name = screen.localizedName
             guard !name.localizedCaseInsensitiveContains("virtual") else { return nil }
-            return ExternalScreen(id: id, name: name.isEmpty ? "Pantalla \(id)" : name,
-                                  supportsUSB: compatible.count == 1 && compatible.first == id)
+            return ExternalScreen(id: id, name: name.isEmpty ? "Display \(id)" : name)
         }
     }
 
@@ -80,11 +85,12 @@ final class DisplayEngine {
 
     func scan() {
         guard !switching else { return }
+        settling = false
         screens = availableScreens()
         let candidate: ExternalScreen?
         if let preferred {
             let matches = screens.filter { identity($0.id) == preferred }
-            // Con dos monitores de igual identidad, no pasar al otro al desenchufar uno.
+            // If two monitors share an identity, disconnecting one must not select the other.
             if matches.count > 1, ambiguousID == nil {
                 ambiguousID = selected?.id
                 needsChoice = ambiguousID == nil
@@ -106,16 +112,19 @@ final class DisplayEngine {
             catalog = []
             modes = []
             suspended = !screens.isEmpty
-            errorText = suspended ? "Elegí una pantalla externa para continuar." : nil
+            errorText = suspended ? "Select an external display to continue." : nil
             return
         }
+        // Some adapters briefly report 1 × 1 while changing the link timing.
+        // Never promote the placeholder to the user's original desktop.
+        guard live.width > 1, live.height > 1 else { settling = true; return }
         load(candidate, live: live, explicit: false)
     }
 
     func select(_ id: CGDirectDisplayID) {
         guard !switching else { return }
         scan()
-        guard screens.contains(where: { $0.id == id }) else { return }
+        guard !settling, screens.contains(where: { $0.id == id }) else { return }
         if selected?.id != id && modified {
             restore()
             guard !modified else { return }
@@ -135,13 +144,13 @@ final class DisplayEngine {
         selected = screen
         preferred = identity(screen.id)
         if newDisplay || expected?.ioDisplayModeID != live.ioDisplayModeID {
-            // Un cambio externo pasa a ser el nuevo punto de partida, incluso al salir.
+            // Honor external changes as the new baseline, including when quitting.
             original = live
             expected = live
-            let knownDesktop = screen.supportsUSB && current == .desktop
+            let knownDesktop = current == .desktop
             let accepted = current != nil && authorized[identity(screen.id)] == current
             suspended = !newDisplay || (!knownDesktop && !accepted)
-            errorText = suspended ? "Activá las reglas o elegí un perfil." : nil
+            errorText = suspended ? "Enable rules or choose a profile." : nil
         }
         if explicit {
             needsChoice = false
@@ -151,7 +160,7 @@ final class DisplayEngine {
     }
 
     func apply(_ mode: Mode, userInitiated: Bool) {
-        guard !switching, let id = selected?.id,
+        guard !switching, !settling, let id = selected?.id,
               userInitiated || (!suspended && current != mode) else { return }
         guard eligible(id), identity(id) == preferred, let live = CGDisplayCopyDisplayMode(id),
               live.ioDisplayModeID == expected?.ioDisplayModeID else {
@@ -165,7 +174,7 @@ final class DisplayEngine {
         let target = baseline == mode ? original : catalog.first { describe($0) == mode }
         guard let target else {
             suspended = true
-            errorText = "La pantalla no ofrece ese modo en la conexión actual."
+            errorText = "This mode is unavailable on the current connection."
             return
         }
         change(id, to: target)
@@ -174,7 +183,7 @@ final class DisplayEngine {
     func restore() {
         guard !switching, modified else { return }
         scan()
-        guard modified, let id = selected?.id, let original else { return }
+        guard !settling, modified, let id = selected?.id, let original else { return }
         change(id, to: original)
     }
 
@@ -185,7 +194,7 @@ final class DisplayEngine {
         defer { switching = false }
         guard CGDisplaySetDisplayMode(id, target, nil) == .success else {
             suspended = true
-            errorText = "macOS rechazó el cambio de modo."
+            errorText = "macOS rejected this display mode."
             return
         }
         expected = target
